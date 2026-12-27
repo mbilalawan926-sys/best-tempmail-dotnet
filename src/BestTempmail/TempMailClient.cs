@@ -26,7 +26,7 @@ namespace BestTempmail
     public sealed class TempMailClient : IDisposable
     {
         /// <summary>The library version, sent in the User-Agent.</summary>
-        public const string Version = "1.0.0";
+        public const string Version = "1.0.1";
 
         /// <summary>The most inboxes one <see cref="CreateInboxesAsync"/> call may ask for.</summary>
         public const int MaxBulkInboxes = 50;
@@ -35,6 +35,10 @@ namespace BestTempmail
         private const int MaxServerWaitSeconds = 50;
         // Gap between polls when a filter is set and the long poll cannot be used.
         private static readonly TimeSpan FilteredPollInterval = TimeSpan.FromSeconds(2);
+        // A 429 inside a wait with no Retry-After pauses this long; a longer Retry-After than
+        // MaxBackoff is a real limit (the free daily cap, say) and is thrown.
+        private static readonly TimeSpan DefaultBackoff = TimeSpan.FromSeconds(5);
+        private static readonly TimeSpan MaxBackoff = TimeSpan.FromSeconds(30);
 
         private static readonly JsonSerializerOptions Json = new JsonSerializerOptions();
 
@@ -219,25 +223,51 @@ namespace BestTempmail
             var path = $"/inboxes/{Esc(address)}/messages";
             var clock = Stopwatch.StartNew();
 
-            var first = await CallAsync<MessageList>(HttpMethod.Get, path, query, null, cancellationToken).ConfigureAwait(false);
-            if (first.Messages.Count > 0) return first.Messages[0];
+            // A short 429 (too many waits open on one key, normal when tests run in parallel)
+            // means "try again in a moment", not "give up": pause for its Retry-After within the
+            // timeout and go round again. Longer limits are thrown.
+            async Task PauseIfBusyAsync(ApiException e)
+            {
+                var pause = e.RetryAfter ?? DefaultBackoff;
+                if (e.Status != 429 || pause > MaxBackoff) throw e;
+                var left = o.Timeout - clock.Elapsed;
+                if (left > TimeSpan.Zero)
+                    await Task.Delay(left < pause ? left : pause, cancellationToken).ConfigureAwait(false);
+            }
+
+            try
+            {
+                var first = await CallAsync<MessageList>(HttpMethod.Get, path, query, null, cancellationToken).ConfigureAwait(false);
+                if (first.Messages.Count > 0) return first.Messages[0];
+            }
+            catch (ApiException e) when (e.Status == 429)
+            {
+                await PauseIfBusyAsync(e).ConfigureAwait(false);
+            }
 
             var filtered = filter.IsFiltering;
             while (true)
             {
                 var left = o.Timeout - clock.Elapsed;
                 if (left <= TimeSpan.Zero) break;
-                if (filtered)
+                try
                 {
-                    await Task.Delay(left < FilteredPollInterval ? left : FilteredPollInterval, cancellationToken).ConfigureAwait(false);
-                    var page = await CallAsync<MessageList>(HttpMethod.Get, path, query, null, cancellationToken).ConfigureAwait(false);
-                    if (page.Messages.Count > 0) return page.Messages[0];
+                    if (filtered)
+                    {
+                        await Task.Delay(left < FilteredPollInterval ? left : FilteredPollInterval, cancellationToken).ConfigureAwait(false);
+                        var page = await CallAsync<MessageList>(HttpMethod.Get, path, query, null, cancellationToken).ConfigureAwait(false);
+                        if (page.Messages.Count > 0) return page.Messages[0];
+                    }
+                    else
+                    {
+                        var secs = Math.Max(1, Math.Min(MaxServerWaitSeconds, (int)Math.Ceiling(left.TotalSeconds)));
+                        var m = await WaitOnceAsync(address, secs, cancellationToken).ConfigureAwait(false);
+                        if (m != null) return m;
+                    }
                 }
-                else
+                catch (ApiException e) when (e.Status == 429)
                 {
-                    var secs = Math.Max(1, Math.Min(MaxServerWaitSeconds, (int)Math.Ceiling(left.TotalSeconds)));
-                    var m = await WaitOnceAsync(address, secs, cancellationToken).ConfigureAwait(false);
-                    if (m != null) return m;
+                    await PauseIfBusyAsync(e).ConfigureAwait(false);
                 }
             }
             throw new NoMessageException(string.Format(CultureInfo.InvariantCulture,

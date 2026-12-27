@@ -296,6 +296,35 @@ namespace BestTempmail.Tests
         }
 
         [Fact]
+        public async Task AShort429DuringAWaitPausesAndKeepsWaiting()
+        {
+            var waits = 0;
+            Serve(r =>
+            {
+                if (!r.Path.EndsWith("/wait")) return Listing();
+                if (Interlocked.Increment(ref waits) == 1)
+                    return Json(429, "{\"error\":\"Too many concurrent wait requests.\"}").With("Retry-After", "1");
+                return Json(200, "{\"message\":" + Summary + "}");
+            });
+            var clock = Stopwatch.StartNew();
+            Assert.Equal("m1", (await Client.WaitForMessageAsync(Addr, WaitFor(10))).Id);
+            Assert.True(clock.Elapsed >= TimeSpan.FromMilliseconds(900), "did not pause for Retry-After");
+            Assert.Equal(2, waits);
+        }
+
+        [Fact]
+        public async Task ALong429DuringAWaitIsThrownAtOnce()
+        {
+            Serve(r => r.Path.EndsWith("/wait")
+                ? Json(429, "{\"error\":\"Daily limit reached.\"}").With("Retry-After", "3600")
+                : Listing());
+            var clock = Stopwatch.StartNew();
+            var e = await Assert.ThrowsAsync<ApiException>(() => Client.WaitForMessageAsync(Addr, WaitFor(10)));
+            Assert.Equal(429, e.Status);
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(2), "should not have waited");
+        }
+
+        [Fact]
         public async Task WaitForMessageNeverLongPollsWhenAFilterIsSet()
         {
             var calls = 0;
