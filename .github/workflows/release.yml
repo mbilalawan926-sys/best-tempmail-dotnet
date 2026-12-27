@@ -1,11 +1,20 @@
 name: release
 
 # Push a tag like v1.0.0 and this tests, packs and publishes to NuGet.
-# Needs the repository secret NUGET_API_KEY (nuget.org > API Keys, scope
-# "Push new packages and package versions", glob pattern BestTempmail).
+#
+# No API key is stored anywhere. NuGet Trusted Publishing: GitHub signs a
+# short-lived token proving this run is release.yml in
+# mbilalawan926-sys/best-tempmail-dotnet, nuget.org checks it against the
+# policy "best-tempmail-dotnet release" (owner bumbleBEE, package
+# BestTempmail only) and hands back a key that expires in about an hour.
+# Renaming this file or the repo breaks that match; update the policy too.
 on:
   push:
     tags: ["v*"]
+
+permissions:
+  contents: read
+  id-token: write   # lets the job ask GitHub for the signed token
 
 jobs:
   publish:
@@ -24,9 +33,12 @@ jobs:
       - run: dotnet build -c Release
       - run: dotnet test tests/BestTempmail.Tests -c Release --no-build
       - run: dotnet pack src/BestTempmail -c Release --no-build -o out
+      # Asked for only now, right before the push, because the key it returns
+      # is short-lived.
+      - name: NuGet login (trusted publishing)
+        uses: NuGet/login@v1
+        id: login
+        with:
+          user: bumbleBEE
       - name: push
-        env:
-          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
-        run: |
-          [ -n "$NUGET_API_KEY" ] || { echo "::error::NUGET_API_KEY is not set"; exit 1; }
-          dotnet nuget push out/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json
+        run: dotnet nuget push out/*.nupkg --api-key "${{ steps.login.outputs.NUGET_API_KEY }}" --source https://api.nuget.org/v3/index.json
