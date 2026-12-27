@@ -1,0 +1,32 @@
+name: release
+
+# Push a tag like v1.0.0 and this tests, packs and publishes to NuGet.
+# Needs the repository secret NUGET_API_KEY (nuget.org > API Keys, scope
+# "Push new packages and package versions", glob pattern BestTempmail).
+on:
+  push:
+    tags: ["v*"]
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: |
+            6.0.x
+            8.0.x
+      - name: tag matches the version in the project
+        run: |
+          v=$(grep -m1 -o '<Version>[^<]*' src/BestTempmail/BestTempmail.csproj | cut -d'>' -f2)
+          [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "::error::tag $GITHUB_REF_NAME but the project says $v"; exit 1; }
+      - run: dotnet build -c Release
+      - run: dotnet test tests/BestTempmail.Tests -c Release --no-build
+      - run: dotnet pack src/BestTempmail -c Release --no-build -o out
+      - name: push
+        env:
+          NUGET_API_KEY: ${{ secrets.NUGET_API_KEY }}
+        run: |
+          [ -n "$NUGET_API_KEY" ] || { echo "::error::NUGET_API_KEY is not set"; exit 1; }
+          dotnet nuget push out/*.nupkg --api-key "$NUGET_API_KEY" --source https://api.nuget.org/v3/index.json

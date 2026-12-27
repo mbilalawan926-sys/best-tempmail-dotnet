@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFrameworks>net6.0;net8.0</TargetFrameworks>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <RootNamespace>BestTempmail</RootNamespace>
+
+    <PackageId>BestTempmail</PackageId>
+    <Version>1.0.0</Version>
+    <Authors>best-tempmail.com</Authors>
+    <Description>Disposable email inboxes for automated tests: create a real address, wait for the signup email, and get the verification code or the link to click. Server-side search, webhooks with signature checking. No dependencies.</Description>
+    <PackageTags>email;testing;otp;disposable;e2e;playwright;selenium;temp-mail</PackageTags>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <PackageProjectUrl>https://best-tempmail.com/api</PackageProjectUrl>
+    <RepositoryUrl>https://github.com/mbilalawan926-sys/best-tempmail-dotnet</RepositoryUrl>
+    <RepositoryType>git</RepositoryType>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageReleaseNotes>https://github.com/mbilalawan926-sys/best-tempmail-dotnet/blob/main/CHANGELOG.md</PackageReleaseNotes>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <None Include="../../README.md" Pack="true" PackagePath="/" />
+    <InternalsVisibleTo Include="BestTempmail.Tests" />
+  </ItemGroup>
+
+</Project>

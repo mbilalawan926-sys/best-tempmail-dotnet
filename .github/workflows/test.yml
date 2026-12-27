@@ -1,0 +1,54 @@
+name: test
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  mocked:
+    strategy:
+      fail-fast: false
+      matrix:
+        # Windows too: the author works on Windows, and Linux-only CI has
+        # missed Windows-only bugs in the other SDKs before.
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: |
+            6.0.x
+            8.0.x
+      # Builds the library for net6.0 and net8.0, then runs the tests.
+      - run: dotnet build -c Release
+      - run: dotnet test tests/BestTempmail.Tests -c Release --no-build
+      - run: dotnet pack src/BestTempmail -c Release --no-build -o out
+
+  live:
+    name: live API
+    runs-on: ubuntu-latest
+    # A pull request from a fork cannot read secrets, so this would skip and go green.
+    if: github.event_name != 'pull_request'
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: |
+            6.0.x
+            8.0.x
+      # A missing secret must fail loudly, not skip and report success.
+      - name: the secret must be present
+        env:
+          BTM_API_KEY: ${{ secrets.BEST_TEMPMAIL_KEY }}
+        run: |
+          if [ -z "$BTM_API_KEY" ]; then
+            echo "::error::BEST_TEMPMAIL_KEY is not set on this repository. Add it under Settings, Secrets and variables, Actions."
+            exit 1
+          fi
+      - name: live check
+        env:
+          BTM_API_KEY: ${{ secrets.BEST_TEMPMAIL_KEY }}
+        run: dotnet run -c Release --project tests/LiveCheck
